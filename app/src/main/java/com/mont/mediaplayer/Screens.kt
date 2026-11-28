@@ -2,7 +2,30 @@ package com.mont.mediaplayer
 
 import android.view.View
 import androidx.activity.compose.BackHandler
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +66,24 @@ import kotlinx.coroutines.withContext
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
+private val FolderPalette = listOf(Accent, Pink, Color(0xFF80D8FF), Color(0xFFFFD180), Color(0xFF69F0AE))
+private fun folderColor(path: String): Color = FolderPalette[path.hashCode().absoluteValue % FolderPalette.size]
+
+@Composable
+private fun TabItem(icon: ImageVector, label: String, sel: Boolean, onClick: () -> Unit) {
+    val scale by animateFloatAsState(if (sel) 1.2f else 1f, spring(dampingRatio = 0.5f), label = "tabScale")
+    val w by animateDpAsState(if (sel) 24.dp else 0.dp, label = "tabW")
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, label, tint = if (sel) Accent else Dim, modifier = Modifier.size(26.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+        Text(label, fontSize = 10.sp, color = if (sel) Accent else Dim)
+        Box(Modifier.padding(top = 3.dp).height(3.dp).width(w).background(Accent, RoundedCornerShape(2.dp)))
+    }
+}
+
 @Composable
 fun Main() {
     val ctx = LocalContext.current
@@ -53,13 +94,13 @@ fun Main() {
     val pager = rememberPagerState { 6 }
     val scope = rememberCoroutineScope()
     var showPlayer by remember { mutableStateOf(false) }
-    var video by remember { mutableStateOf<Pair<List<Item>, Int>?>(null) }
+    var video by remember { mutableStateOf<Triple<List<Item>, Int, Boolean>?>(null) }
     var plTarget by remember { mutableStateOf<Item?>(null) }
 
     val play: (List<Item>, Item) -> Unit = { list, it ->
         val same = list.filter { x -> x.isVideo == it.isVideo }
         val idx = same.indexOf(it).coerceAtLeast(0)
-        if (it.isVideo) video = same to idx else Pb.play(same, idx)
+        if (it.isVideo) video = Triple(same, idx, true) else Pb.play(same, idx)
     }
     val onMore: (Item) -> Unit = { plTarget = it }
 
@@ -72,57 +113,57 @@ fun Main() {
         Icons.Default.TrendingUp to "הכי הרבה"
     )
 
-    Box(Modifier.fillMaxSize().background(BgBrush)) {
+    AnimatedBackground {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp)).background(Color(0x22FFFFFF))
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 tabs.forEachIndexed { i, (icon, label) ->
-                    val sel = pager.currentPage == i
-                    Column(
-                        Modifier.clip(RoundedCornerShape(14.dp))
-                            .clickable { scope.launch { pager.animateScrollToPage(i) } }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(icon, label, tint = if (sel) Accent else Dim, modifier = Modifier.size(26.dp))
-                        Text(label, fontSize = 10.sp, color = if (sel) Accent else Dim)
-                        Box(
-                            Modifier.padding(top = 3.dp).height(3.dp)
-                                .width(if (sel) 22.dp else 0.dp)
-                                .background(Accent, RoundedCornerShape(2.dp))
-                        )
+                    TabItem(icon, label, pager.currentPage == i) {
+                        scope.launch { pager.animateScrollToPage(i) }
                     }
                 }
             }
             HorizontalPager(pager, Modifier.weight(1f)) { page ->
-                when (page) {
-                    0 -> FoldersPage(false, play, onMore)
-                    1 -> FoldersPage(true, play, onMore)
-                    2 -> {
-                        val all = Store.favorites.mapNotNull { Library.byKey[it] }
-                        ItemsPage(
-                            listOf("שירים" to all.filter { !it.isVideo }, "סרטונים" to all.filter { it.isVideo }),
-                            "עדיין אין מועדפים — לחצו על הלב ♥ ליד שיר או סרטון", play, onMore
-                        )
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                        alpha = 1f - 0.5f * off
+                        val sc = 1f - 0.08f * off
+                        scaleX = sc
+                        scaleY = sc
                     }
-                    3 -> PlaylistsPage(play, onMore)
-                    4 -> {
-                        val all = Store.recents.mapNotNull { Library.byKey[it] }
-                        ItemsPage(listOf("" to all), "עדיין לא נוגן או נצפה כלום", play, onMore)
-                    }
-                    else -> {
-                        val sorted = Store.counts.entries.sortedByDescending { it.value }
-                            .mapNotNull { e -> Library.byKey[e.key]?.let { it to e.value } }
-                        ItemsPage(
-                            listOf(
-                                "השירים המושמעים ביותר" to sorted.filter { !it.first.isVideo }.take(30).map { it.first },
-                                "הסרטונים הנצפים ביותר" to sorted.filter { it.first.isVideo }.take(30).map { it.first }
-                            ),
-                            "הסטטיסטיקות יתמלאו ככל שתשמעו ותצפו", play, onMore,
-                            badge = { "×${Store.counts[it.key] ?: 0}" }
-                        )
+                ) {
+                    when (page) {
+                        0 -> FoldersPage(false, play, onMore)
+                        1 -> FoldersPage(true, play, onMore)
+                        2 -> {
+                            val all = Store.favorites.mapNotNull { Library.byKey[it] }
+                            ItemsPage(
+                                listOf("שירים" to all.filter { !it.isVideo }, "סרטונים" to all.filter { it.isVideo }),
+                                "עדיין אין מועדפים — לחצו על הלב ♥ ליד שיר או סרטון", play, onMore
+                            )
+                        }
+                        3 -> PlaylistsPage(play, onMore)
+                        4 -> {
+                            val all = Store.recents.mapNotNull { Library.byKey[it] }
+                            ItemsPage(listOf("" to all), "עדיין לא נוגן או נצפה כלום", play, onMore)
+                        }
+                        else -> {
+                            val sorted = Store.counts.entries.sortedByDescending { it.value }
+                                .mapNotNull { e -> Library.byKey[e.key]?.let { it to e.value } }
+                            ItemsPage(
+                                listOf(
+                                    "השירים המושמעים ביותר" to sorted.filter { !it.first.isVideo }.take(30).map { it.first },
+                                    "הסרטונים הנצפים ביותר" to sorted.filter { it.first.isVideo }.take(30).map { it.first }
+                                ),
+                                "הסטטיסטיקות יתמלאו ככל שתשמעו ותצפו", play, onMore,
+                                badge = { "×${Store.counts[it.key] ?: 0}" }
+                            )
+                        }
                     }
                 }
             }
@@ -138,7 +179,18 @@ fun Main() {
             BackHandler { showPlayer = false }
             FullPlayer(cur, onClose = { showPlayer = false }, onAdd = { plTarget = it })
         }
-        video?.let { (list, idx) -> VideoScreen(list, idx) { video = null } }
+        video?.let { (list, idx, reels) ->
+            if (reels) {
+                ReelsScreen(
+                    list, idx,
+                    onClose = { video = null },
+                    onClassic = { i -> video = Triple(list, i, false) },
+                    onAdd = { plTarget = it }
+                )
+            } else {
+                VideoScreen(list, idx) { video = null }
+            }
+        }
         plTarget?.let { AddToPlaylistDialog(it) { plTarget = null } }
     }
 }
@@ -198,13 +250,43 @@ fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item)
     val o = open
     if (o == null) {
         LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 110.dp)) {
+            val recentItems = Store.recents.mapNotNull { Library.byKey[it] }.filter { it.isVideo == video }.take(12)
+            if (recentItems.isNotEmpty()) {
+                item(key = "stories") {
+                    Column(Modifier.padding(bottom = 8.dp)) {
+                        Text(
+                            "המשך מאיפה שעצרת", color = Accent, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            items(recentItems, key = { it.key }) { r ->
+                                Column(
+                                    Modifier.width(74.dp).clickable { play(recentItems, r) },
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        Modifier.size(72.dp)
+                                            .border(3.dp, Brush.sweepGradient(listOf(Pink, Accent, Color(0xFF80D8FF), Pink)), CircleShape)
+                                            .padding(5.dp)
+                                    ) { Thumb(r, Modifier.fillMaxSize(), corner = 100.dp) }
+                                    Text(
+                                        r.title, color = Color.White, fontSize = 10.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             items(groups, key = { it.first }) { (path, list) ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Color(0x22FFFFFF)).clickable { open = path }.padding(14.dp),
+                        .background(Brush.horizontalGradient(listOf(folderColor(path).copy(alpha = 0.35f), Color(0x14FFFFFF)))).clickable { open = path }.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Folder, null, tint = Accent, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.Folder, null, tint = folderColor(path), modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(list.first().folder, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -295,131 +377,223 @@ fun PlaylistsPage(play: (List<Item>, Item) -> Unit, onMore: (Item) -> Unit) {
 
 @Composable
 fun MiniPlayer(item: Item, open: () -> Unit) {
-    Row(
-        Modifier.padding(10.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(Color(0xF01C1A3A)).clickable(onClick = open).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    var frac by remember { mutableFloatStateOf(0f) }
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Pb.controller, item.key) {
+        while (true) {
+            val c = Pb.controller
+            if (c != null) {
+                val d = c.duration
+                frac = if (d > 0) (c.currentPosition.toFloat() / d).coerceIn(0f, 1f) else 0f
+            }
+            delay(500)
+        }
+    }
+    LaunchedEffect(Pb.isPlaying) {
+        if (Pb.isPlaying) {
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                angle = (angle + (now - last) / 1_000_000_000f * 24f) % 360f
+                last = now
+            }
+        }
+    }
+    Column(
+        Modifier.padding(10.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(Color(0xF0201C45)).clickable(onClick = open)
     ) {
-        Thumb(item, Modifier.size(46.dp))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(item.artist.ifBlank { item.folder }, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumb(item, Modifier.size(46.dp).graphicsLayer { rotationZ = angle }, corner = 40.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                Text(item.artist.ifBlank { item.folder }, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { Pb.toggle() }) {
+                Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
+            }
+            IconButton(onClick = { Pb.controller?.seekToNextMediaItem() }) {
+                Icon(Icons.Default.SkipNext, null, tint = Color.White)
+            }
         }
-        IconButton(onClick = { Pb.toggle() }) {
-            Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
-        }
-        IconButton(onClick = { Pb.controller?.seekToNextMediaItem() }) {
-            Icon(Icons.Default.SkipNext, null, tint = Color.White)
-        }
+        LinearProgressIndicator(
+            progress = { frac },
+            modifier = Modifier.fillMaxWidth().height(3.dp),
+            color = Accent, trackColor = Color.Transparent
+        )
     }
 }
 
 @Composable
 fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
+    val ctx = LocalContext.current
     val c = Pb.controller
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var drag by remember { mutableStateOf<Float?>(null) }
     var showEq by remember { mutableStateOf(false) }
+    var angle by remember { mutableFloatStateOf(0f) }
+    var dx by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(c, item.key) {
         while (true) {
             if (c != null) { pos = c.currentPosition; dur = maxOf(0L, c.duration) }
             delay(400)
         }
     }
+    LaunchedEffect(Pb.isPlaying) {
+        if (Pb.isPlaying) {
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                angle = (angle + (now - last) / 1_000_000_000f * 24f) % 360f
+                last = now
+            }
+        }
+    }
+    val art by produceState<Bitmap?>(null, item.key) {
+        value = withContext(Dispatchers.IO) { Art.load(ctx, item, 900) }
+    }
+    val domColor = remember(art) { dominant(art) }
+    val base by animateColorAsState(lerp(domColor, Color.Black, 0.45f), tween(900), label = "dom")
     val isFav = Store.favorites.contains(item.key)
 
-    Column(
-        Modifier.fillMaxSize().background(BgBrush).statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            drawRect(Brush.verticalGradient(listOf(base, Color(0xFF0B0A1A))))
+        }
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-            Text("מנגן עכשיו", Modifier.weight(1f), textAlign = TextAlign.Center, color = Dim)
-            IconButton(onClick = { Store.toggleFav(item.key) }) {
-                Icon(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFav) Pink else Color.White)
-            }
+        val bg = art
+        if (Build.VERSION.SDK_INT >= 31 && bg != null) {
+            Image(
+                bg.asImageBitmap(), null,
+                Modifier.fillMaxSize().blur(60.dp).alpha(0.35f), contentScale = ContentScale.Crop
+            )
         }
-        Spacer(Modifier.height(12.dp))
-        Thumb(item, Modifier.fillMaxWidth().aspectRatio(1f), px = 900, corner = 28.dp)
-        Spacer(Modifier.height(20.dp))
-        Text(item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(item.artist.ifBlank { item.folder }, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(12.dp))
-
-        Slider(
-            value = drag ?: pos.toFloat(),
-            onValueChange = { drag = it },
-            onValueChangeFinished = { drag?.let { c?.seekTo(it.toLong()) }; drag = null },
-            valueRange = 0f..maxOf(dur, 1L).toFloat()
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmt((drag ?: pos.toFloat()).toLong()), color = Dim, fontSize = 12.sp)
-            Text(fmt(dur), color = Dim, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(8.dp))
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { c?.seekToPreviousMediaItem() }) { Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
-            IconButton(onClick = { c?.seekTo(((c.currentPosition) - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Default.Replay10, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-            FilledIconButton(onClick = { Pb.toggle() }, modifier = Modifier.size(72.dp)) {
-                Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, modifier = Modifier.size(40.dp))
-            }
-            IconButton(onClick = { c?.seekTo(((c.currentPosition) + 10_000).coerceAtMost(maxOf(0L, c.duration))) }) { Icon(Icons.Default.Forward10, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-            IconButton(onClick = { c?.seekToNextMediaItem() }) { Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { c?.shuffleModeEnabled = !Pb.shuffle }) {
-                Icon(Icons.Default.Shuffle, null, tint = if (Pb.shuffle) Accent else Dim)
-            }
-            IconButton(onClick = {
-                c?.repeatMode = when (Pb.repeat) {
-                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                    else -> Player.REPEAT_MODE_OFF
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
+                Text("מנגן עכשיו", Modifier.weight(1f), textAlign = TextAlign.Center, color = Dim)
+                IconButton(onClick = { Store.toggleFav(item.key) }) {
+                    Icon(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFav) Pink else Color.White)
                 }
-            }) {
-                Icon(
-                    if (Pb.repeat == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, null,
-                    tint = if (Pb.repeat != Player.REPEAT_MODE_OFF) Accent else Dim
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // spinning vinyl: tap = play/pause, double tap = like, swipe = next/previous
+            Box(
+                Modifier.fillMaxWidth(0.8f).aspectRatio(1f)
+                    .pointerInput(item.key, c) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dx = 0f },
+                            onDragEnd = {
+                                if (dx > 140f) c?.seekToPreviousMediaItem()
+                                else if (dx < -140f) c?.seekToNextMediaItem()
+                            },
+                            onDragCancel = { dx = 0f }
+                        ) { _, d -> dx += d }
+                    }
+                    .pointerInput(item.key) {
+                        detectTapGestures(onTap = { Pb.toggle() }, onDoubleTap = { Store.toggleFav(item.key) })
+                    }
+                    .graphicsLayer { rotationZ = angle }
+                    .shadow(24.dp, CircleShape)
+                    .border(8.dp, Color(0x22FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Thumb(item, Modifier.fillMaxSize(), px = 900, corner = 600.dp)
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(base)
+                        .border(3.dp, Color(0x55FFFFFF), CircleShape)
                 )
             }
-            IconButton(onClick = { onAdd(item) }) { Icon(Icons.Default.PlaylistAdd, null, tint = Color.White) }
-            IconButton(onClick = { showEq = !showEq }) {
-                Icon(Icons.Default.Equalizer, null, tint = if (showEq) Accent else Color.White)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Speed, null, tint = Dim)
-            SPEEDS.forEach { s ->
-                FilterChip(
-                    selected = kotlin.math.abs(Pb.speed - s) < 0.01f,
-                    onClick = { c?.setPlaybackSpeed(s) },
-                    label = { Text(fmtSpeed(s)) }
+            Spacer(Modifier.height(18.dp))
+            Text(item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(item.artist.ifBlank { item.folder }, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            Visualizer(Pb.isPlaying, Accent, Modifier.fillMaxWidth().height(48.dp))
+            Spacer(Modifier.height(6.dp))
+
+            Slider(
+                value = drag ?: pos.toFloat(),
+                onValueChange = { drag = it },
+                onValueChangeFinished = { drag?.let { c?.seekTo(it.toLong()) }; drag = null },
+                valueRange = 0f..maxOf(dur, 1L).toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White, activeTrackColor = Color.White,
+                    inactiveTrackColor = Color(0x44FFFFFF)
                 )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(fmt((drag ?: pos.toFloat()).toLong()), color = Dim, fontSize = 12.sp)
+                Text(fmt(dur), color = Dim, fontSize = 12.sp)
             }
-        }
-        if (showEq) {
-            Spacer(Modifier.height(12.dp))
-            if (!Eq.available || Eq.levels.isEmpty()) {
-                Text("האקוולייזר אינו זמין במכשיר זה", color = Dim)
-            } else {
-                Eq.levels.forEachIndexed { i, lv ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${Eq.freqs.getOrNull(i) ?: 0}Hz", color = Dim, fontSize = 12.sp, modifier = Modifier.width(64.dp))
-                        Slider(
-                            value = lv.toFloat(),
-                            onValueChange = { Eq.set(i, it.toInt()) },
-                            valueRange = Eq.min.toFloat()..Eq.max.toFloat()
-                        )
+            Spacer(Modifier.height(8.dp))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { c?.seekToPreviousMediaItem() }) { Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+                IconButton(onClick = { c?.seekTo(((c.currentPosition) - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Default.Replay10, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
+                FilledIconButton(onClick = { Pb.toggle() }, modifier = Modifier.size(72.dp)) {
+                    Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, modifier = Modifier.size(40.dp))
+                }
+                IconButton(onClick = { c?.seekTo(((c.currentPosition) + 10_000).coerceAtMost(maxOf(0L, c.duration))) }) { Icon(Icons.Default.Forward10, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
+                IconButton(onClick = { c?.seekToNextMediaItem() }) { Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { c?.shuffleModeEnabled = !Pb.shuffle }) {
+                    Icon(Icons.Default.Shuffle, null, tint = if (Pb.shuffle) Accent else Dim)
+                }
+                IconButton(onClick = {
+                    c?.repeatMode = when (Pb.repeat) {
+                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_OFF
+                    }
+                }) {
+                    Icon(
+                        if (Pb.repeat == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, null,
+                        tint = if (Pb.repeat != Player.REPEAT_MODE_OFF) Accent else Dim
+                    )
+                }
+                IconButton(onClick = { onAdd(item) }) { Icon(Icons.Default.PlaylistAdd, null, tint = Color.White) }
+                IconButton(onClick = { showEq = !showEq }) {
+                    Icon(Icons.Default.Equalizer, null, tint = if (showEq) Accent else Color.White)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Speed, null, tint = Dim)
+                SPEEDS.forEach { sp ->
+                    FilterChip(
+                        selected = kotlin.math.abs(Pb.speed - sp) < 0.01f,
+                        onClick = { c?.setPlaybackSpeed(sp) },
+                        label = { Text(fmtSpeed(sp)) }
+                    )
+                }
+            }
+            if (showEq) {
+                Spacer(Modifier.height(12.dp))
+                if (!Eq.available || Eq.levels.isEmpty()) {
+                    Text("האקוולייזר אינו זמין במכשיר זה", color = Dim)
+                } else {
+                    Eq.levels.forEachIndexed { i, lv ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${Eq.freqs.getOrNull(i) ?: 0}Hz", color = Dim, fontSize = 12.sp, modifier = Modifier.width(64.dp))
+                            Slider(
+                                value = lv.toFloat(),
+                                onValueChange = { Eq.set(i, it.toInt()) },
+                                valueRange = Eq.min.toFloat()..Eq.max.toFloat()
+                            )
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(24.dp))
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
