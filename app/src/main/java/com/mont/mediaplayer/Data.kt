@@ -46,7 +46,7 @@ data class Item(
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(artist.ifBlank { folder })
-                    .setArtworkUri(if (isVideo) null else art)
+                    .setArtworkUri(Covers.file(key)?.let { Uri.fromFile(it) } ?: (if (isVideo) null else art))
                     .build()
             ).build()
     }
@@ -56,9 +56,30 @@ object Library {
     var items by mutableStateOf<List<Item>>(emptyList())
     var byKey by mutableStateOf<Map<String, Item>>(emptyMap())
 
+    private var raw: List<Item> = emptyList()
+    var rawByKey: Map<String, Item> = emptyMap()
+        private set
+
     fun set(list: List<Item>) {
-        items = list
-        byKey = list.associateBy { it.key }
+        raw = list
+        rawByKey = list.associateBy { it.key }
+        reapply()
+    }
+
+    /** Applies the user's custom titles / folders on top of the scanned items. */
+    fun reapply() {
+        val realByName = raw.groupBy { it.isVideo to it.folder }.mapValues { e -> e.value.first().folderPath }
+        val applied = raw.map { r ->
+            val t = Store.titles[r.key]
+            val f = Store.folders[r.key]
+            if (t == null && f == null) r else r.copy(
+                title = t ?: r.title,
+                folder = f ?: r.folder,
+                folderPath = if (f != null) (realByName[r.isVideo to f] ?: ("custom:" + (if (r.isVideo) "v:" else "a:") + f)) else r.folderPath
+            )
+        }
+        items = applied
+        byKey = applied.associateBy { it.key }
     }
 
     fun scan(ctx: Context): List<Item> {
@@ -136,6 +157,8 @@ object Store {
     val playlists = mutableStateMapOf<String, List<String>>()
     val recents = mutableStateListOf<String>()
     val counts = mutableStateMapOf<String, Int>()
+    val titles = mutableStateMapOf<String, String>()
+    val folders = mutableStateMapOf<String, String>()
     var eqLevels: List<Int> = emptyList()
         private set
 
@@ -143,6 +166,17 @@ object Store {
         if (ready) return
         ready = true
         sp = ctx.applicationContext.getSharedPreferences("store", Context.MODE_PRIVATE)
+        Th.index = sp.getInt("theme", 0)
+        try {
+            sp.getString("tit", null)?.let { s ->
+                val o = JSONObject(s)
+                for (k in o.keys()) titles[k] = o.getString(k)
+            }
+            sp.getString("fol", null)?.let { s ->
+                val o = JSONObject(s)
+                for (k in o.keys()) folders[k] = o.getString(k)
+            }
+        } catch (_: Exception) {}
         try {
             sp.getString("fav", null)?.let { s ->
                 val a = JSONArray(s); for (i in 0 until a.length()) favorites.add(a.getString(i))
@@ -178,12 +212,34 @@ object Store {
             .putString("rec", JSONArray(recents.toList()).toString())
             .putString("pl", pl.toString())
             .putString("cnt", cnt.toString())
+            .putString("tit", JSONObject(titles.toMap()).toString())
+            .putString("fol", JSONObject(folders.toMap()).toString())
             .apply()
     }
 
     fun saveEq(levels: List<Int>) {
         eqLevels = levels
         sp.edit().putString("eq", JSONArray(levels).toString()).apply()
+    }
+
+    fun saveTheme(i: Int) {
+        Th.index = i
+        sp.edit().putInt("theme", i).apply()
+    }
+
+    fun setOverrides(key: String, title: String, folder: String) {
+        val raw = Library.rawByKey[key]
+        if (title.isBlank() || title == raw?.title) titles.remove(key) else titles[key] = title
+        if (folder.isBlank() || folder == raw?.folder) folders.remove(key) else folders[key] = folder
+        save()
+        Library.reapply()
+    }
+
+    fun clearOverrides(key: String) {
+        titles.remove(key)
+        folders.remove(key)
+        save()
+        Library.reapply()
     }
 
     fun toggleFav(key: String) {

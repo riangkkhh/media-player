@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.sin
 
-/** Slowly breathing gradient background with drifting colored glows. */
+/** Slowly breathing gradient background with drifting colored glows (follows the theme). */
 @Composable
 fun AnimatedBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val t = rememberInfiniteTransition(label = "bg")
@@ -41,15 +41,16 @@ fun AnimatedBackground(modifier: Modifier = Modifier, content: @Composable BoxSc
     )
     Box(
         modifier.fillMaxSize().drawBehind {
-            val top = lerp(Color(0xFF0F0C29), Color(0xFF1B0B3A), p)
-            val bottom = lerp(Color(0xFF24243E), Color(0xFF0B2545), p)
-            drawRect(Brush.verticalGradient(listOf(top, Color(0xFF302B63), bottom)))
+            val th = Th.current
+            val top = lerp(th.bg1, th.bg2, p * 0.5f)
+            val bottom = lerp(th.bg3, th.bg2, p * 0.4f)
+            drawRect(Brush.verticalGradient(listOf(top, th.bg2, bottom)))
             val w = size.width
             val h = size.height
             val c1 = Offset(w * (0.2f + 0.6f * p), h * 0.25f)
             val c2 = Offset(w * (0.9f - 0.6f * p), h * 0.8f)
-            drawCircle(Brush.radialGradient(listOf(Color(0x55B388FF), Color.Transparent), center = c1, radius = w * 0.7f), radius = w * 0.7f, center = c1)
-            drawCircle(Brush.radialGradient(listOf(Color(0x44FF4081), Color.Transparent), center = c2, radius = w * 0.8f), radius = w * 0.8f, center = c2)
+            drawCircle(Brush.radialGradient(listOf(th.glowA, Color.Transparent), center = c1, radius = w * 0.7f), radius = w * 0.7f, center = c1)
+            drawCircle(Brush.radialGradient(listOf(th.glowB, Color.Transparent), center = c2, radius = w * 0.8f), radius = w * 0.8f, center = c2)
         },
         content = content
     )

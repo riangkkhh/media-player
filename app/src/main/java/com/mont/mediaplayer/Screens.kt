@@ -1,40 +1,31 @@
 package com.mont.mediaplayer
 
+import android.graphics.Bitmap
 import android.view.View
 import androidx.activity.compose.BackHandler
-import android.graphics.Bitmap
-import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import kotlin.math.absoluteValue
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,9 +35,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,23 +60,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.absoluteValue
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-
-private val FolderPalette = listOf(Accent, Pink, Color(0xFF80D8FF), Color(0xFFFFD180), Color(0xFF69F0AE))
+private val FolderPalette = listOf(Pink, Color(0xFF80D8FF), Color(0xFFFFD180), Color(0xFF69F0AE), Color(0xFFB388FF))
 private fun folderColor(path: String): Color = FolderPalette[path.hashCode().absoluteValue % FolderPalette.size]
 
 @Composable
-private fun TabItem(icon: ImageVector, label: String, sel: Boolean, onClick: () -> Unit) {
+private fun TabItem(icon: ImageVector, label: String, sel: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val scale by animateFloatAsState(if (sel) 1.2f else 1f, spring(dampingRatio = 0.5f), label = "tabScale")
-    val w by animateDpAsState(if (sel) 24.dp else 0.dp, label = "tabW")
+    val w by animateDpAsState(if (sel) 22.dp else 0.dp, label = "tabW")
     Column(
-        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, label, tint = if (sel) Accent else Dim, modifier = Modifier.size(26.dp).graphicsLayer { scaleX = scale; scaleY = scale })
-        Text(label, fontSize = 10.sp, color = if (sel) Accent else Dim)
+        Text(label, fontSize = 10.sp, color = if (sel) Accent else Dim, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
         Box(Modifier.padding(top = 3.dp).height(3.dp).width(w).background(Accent, RoundedCornerShape(2.dp)))
     }
 }
@@ -87,15 +83,49 @@ private fun TabItem(icon: ImageVector, label: String, sel: Boolean, onClick: () 
 @Composable
 fun Main() {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         Pb.connect(ctx)
         Library.set(withContext(Dispatchers.IO) { Library.scan(ctx) })
     }
     val pager = rememberPagerState { 6 }
-    val scope = rememberCoroutineScope()
     var showPlayer by remember { mutableStateOf(false) }
     var video by remember { mutableStateOf<Triple<List<Item>, Int, Boolean>?>(null) }
     var plTarget by remember { mutableStateOf<Item?>(null) }
+    var editTarget by remember { mutableStateOf<Item?>(null) }
+    var coverTarget by remember { mutableStateOf<Item?>(null) }
+    var pickFor by remember { mutableStateOf<Item?>(null) }
+    var showThemes by remember { mutableStateOf(false) }
+    var openAudio by remember { mutableStateOf<String?>(null) }
+    var openVideo by remember { mutableStateOf<String?>(null) }
+    var openPl by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val t = pickFor
+        pickFor = null
+        if (uri != null && t != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) { Covers.save(ctx, t.key, uri) }
+                Covers.bump(t.key)
+            }
+        }
+    }
+    SideEffect {
+        Actions.cover = { coverTarget = it }
+        Actions.edit = { editTarget = it }
+    }
+
+    val canBack = (pager.currentPage == 0 && openAudio != null) ||
+        (pager.currentPage == 1 && openVideo != null) ||
+        (pager.currentPage == 3 && openPl != null)
+    BackHandler(canBack) {
+        when (pager.currentPage) {
+            0 -> { openAudio = null }
+            1 -> { openVideo = null }
+            3 -> { openPl = null }
+            else -> { }
+        }
+    }
 
     val play: (List<Item>, Item) -> Unit = { list, it ->
         val same = list.filter { x -> x.isVideo == it.isVideo }
@@ -116,30 +146,36 @@ fun Main() {
     AnimatedBackground {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp)).background(Color(0x22FFFFFF))
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("🎵 נגן", color = TextC, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = { showThemes = true }) { Icon(Icons.Default.Palette, null, tint = Accent) }
+            }
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 4.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp)).background(Glass)
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 tabs.forEachIndexed { i, (icon, label) ->
-                    TabItem(icon, label, pager.currentPage == i) {
+                    TabItem(icon, label, pager.currentPage == i, Modifier.weight(1f)) {
                         scope.launch { pager.animateScrollToPage(i) }
                     }
                 }
             }
-            HorizontalPager(pager, Modifier.weight(1f)) { page ->
+            HorizontalPager(pager, Modifier.weight(1f), beyondBoundsPageCount = 1) { page ->
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                        alpha = 1f - 0.5f * off
-                        val sc = 1f - 0.08f * off
+                        alpha = 1f - 0.35f * off
+                        val sc = 1f - 0.06f * off
                         scaleX = sc
                         scaleY = sc
                     }
                 ) {
                     when (page) {
-                        0 -> FoldersPage(false, play, onMore)
-                        1 -> FoldersPage(true, play, onMore)
+                        0 -> FoldersPage(false, openAudio, { openAudio = it }, play, onMore)
+                        1 -> FoldersPage(true, openVideo, { openVideo = it }, play, onMore)
                         2 -> {
                             val all = Store.favorites.mapNotNull { Library.byKey[it] }
                             ItemsPage(
@@ -147,7 +183,7 @@ fun Main() {
                                 "עדיין אין מועדפים — לחצו על הלב ♥ ליד שיר או סרטון", play, onMore
                             )
                         }
-                        3 -> PlaylistsPage(play, onMore)
+                        3 -> PlaylistsPage(openPl, { openPl = it }, play, onMore)
                         4 -> {
                             val all = Store.recents.mapNotNull { Library.byKey[it] }
                             ItemsPage(listOf("" to all), "עדיין לא נוגן או נצפה כלום", play, onMore)
@@ -192,6 +228,30 @@ fun Main() {
             }
         }
         plTarget?.let { AddToPlaylistDialog(it) { plTarget = null } }
+        editTarget?.let { EditItemDialog(it) { editTarget = null } }
+        if (showThemes) ThemeDialog { showThemes = false }
+        coverTarget?.let { t ->
+            AlertDialog(
+                onDismissRequest = { coverTarget = null },
+                title = { Text("תמונה של \"${t.title}\"") },
+                text = { Text("בחרו תמונה מהגלריה כדי להחליף את התמונה. אפשר גם לחזור לתמונה המקורית.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pickFor = t
+                        coverTarget = null
+                        picker.launch("image/*")
+                    }) { Text("בחר תמונה") }
+                },
+                dismissButton = {
+                    Row {
+                        if (Covers.has(t.key)) {
+                            TextButton(onClick = { Covers.reset(t.key); coverTarget = null }) { Text("אפס") }
+                        }
+                        TextButton(onClick = { coverTarget = null }) { Text("ביטול") }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -233,24 +293,26 @@ fun ItemsPage(
 }
 
 @Composable
-fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item) -> Unit) {
+fun FoldersPage(
+    video: Boolean,
+    open: String?,
+    onOpen: (String?) -> Unit,
+    play: (List<Item>, Item) -> Unit,
+    onMore: (Item) -> Unit
+) {
     val all = Library.items.filter { it.isVideo == video }
-    val groups = remember(all) {
+    val groups = remember(Library.items, video) {
         all.groupBy { it.folderPath }.toList().sortedBy { it.second.first().folder.lowercase() }
     }
-    var open by remember { mutableStateOf<String?>(null) }
-    BackHandler(open != null) { open = null }
-
     if (all.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
             Text(if (video) "לא נמצאו סרטונים במכשיר" else "לא נמצאו שירים במכשיר", color = Dim)
         }
         return
     }
-    val o = open
-    if (o == null) {
+    if (open == null) {
+        val recentItems = Store.recents.mapNotNull { Library.byKey[it] }.filter { it.isVideo == video }.take(3)
         LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 110.dp)) {
-            val recentItems = Store.recents.mapNotNull { Library.byKey[it] }.filter { it.isVideo == video }.take(12)
             if (recentItems.isNotEmpty()) {
                 item(key = "stories") {
                     Column(Modifier.padding(bottom = 8.dp)) {
@@ -261,7 +323,7 @@ fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                             items(recentItems, key = { it.key }) { r ->
                                 Column(
-                                    Modifier.width(74.dp).clickable { play(recentItems, r) },
+                                    Modifier.width(80.dp).clickable { play(recentItems, r) },
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Box(
@@ -270,7 +332,7 @@ fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item)
                                             .padding(5.dp)
                                     ) { Thumb(r, Modifier.fillMaxSize(), corner = 100.dp) }
                                     Text(
-                                        r.title, color = Color.White, fontSize = 10.sp, maxLines = 1,
+                                        r.title, color = TextC, fontSize = 10.sp, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
@@ -280,16 +342,25 @@ fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item)
                     }
                 }
             }
+            item(key = "hint") {
+                Text(
+                    "💡 לחיצה כפולה על תיקייה כדי לפתוח אותה", color = Dim, fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
             items(groups, key = { it.first }) { (path, list) ->
+                val fc = folderColor(path)
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Brush.horizontalGradient(listOf(folderColor(path).copy(alpha = 0.35f), Color(0x14FFFFFF)))).clickable { open = path }.padding(14.dp),
+                        .background(Brush.horizontalGradient(listOf(fc.copy(alpha = 0.35f), Glass)))
+                        .combinedClickable(onClick = {}, onDoubleClick = { onOpen(path) })
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Folder, null, tint = folderColor(path), modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.Folder, null, tint = fc, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(list.first().folder, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(list.first().folder, color = TextC, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${list.size} " + if (video) "סרטונים" else "שירים", color = Dim, fontSize = 12.sp)
                     }
                     Icon(Icons.Default.ChevronLeft, null, tint = Dim)
@@ -297,11 +368,11 @@ fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item)
             }
         }
     } else {
-        val list = groups.firstOrNull { it.first == o }?.second ?: emptyList()
+        val list = groups.firstOrNull { it.first == open }?.second ?: emptyList()
         Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { open = null }) { Icon(Icons.Default.ArrowBack, null, tint = Color.White) }
-                Text(list.firstOrNull()?.folder ?: "", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = { onOpen(null) }) { Icon(Icons.Default.ArrowBack, null, tint = TextC) }
+                Text(list.firstOrNull()?.folder ?: "", color = TextC, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!video && list.isNotEmpty()) {
                     IconButton(onClick = { play(list, list.first()) }) { Icon(Icons.Default.PlayArrow, null, tint = Accent) }
                 }
@@ -312,14 +383,16 @@ fun FoldersPage(video: Boolean, play: (List<Item>, Item) -> Unit, onMore: (Item)
 }
 
 @Composable
-fun PlaylistsPage(play: (List<Item>, Item) -> Unit, onMore: (Item) -> Unit) {
-    var open by remember { mutableStateOf<String?>(null) }
+fun PlaylistsPage(
+    open: String?,
+    onOpen: (String?) -> Unit,
+    play: (List<Item>, Item) -> Unit,
+    onMore: (Item) -> Unit
+) {
     var showNew by remember { mutableStateOf(false) }
-    BackHandler(open != null) { open = null }
     if (showNew) NewPlaylistDialog({ showNew = false }) { showNew = false }
 
-    val o = open
-    if (o == null) {
+    if (open == null) {
         Column(Modifier.fillMaxSize()) {
             Button(onClick = { showNew = true }, modifier = Modifier.padding(12.dp)) {
                 Icon(Icons.Default.Add, null)
@@ -336,13 +409,13 @@ fun PlaylistsPage(play: (List<Item>, Item) -> Unit, onMore: (Item) -> Unit) {
                         val count = Store.playlists[name]?.size ?: 0
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp))
-                                .background(Color(0x22FFFFFF)).clickable { open = name }.padding(14.dp),
+                                .background(Glass).clickable { onOpen(name) }.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Default.QueueMusic, null, tint = Accent, modifier = Modifier.size(34.dp))
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(name, color = TextC, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("$count פריטים", color = Dim, fontSize = 12.sp)
                             }
                             IconButton(onClick = { Store.deletePlaylist(name) }) {
@@ -354,19 +427,19 @@ fun PlaylistsPage(play: (List<Item>, Item) -> Unit, onMore: (Item) -> Unit) {
             }
         }
     } else {
-        val list = (Store.playlists[o] ?: emptyList()).mapNotNull { Library.byKey[it] }
+        val list = (Store.playlists[open] ?: emptyList()).mapNotNull { Library.byKey[it] }
         Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { open = null }) { Icon(Icons.Default.ArrowBack, null, tint = Color.White) }
-                Text(o, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = { onOpen(null) }) { Icon(Icons.Default.ArrowBack, null, tint = TextC) }
+                Text(open, color = TextC, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (list.isNotEmpty()) {
                     IconButton(onClick = { play(list, list.first()) }) { Icon(Icons.Default.PlayArrow, null, tint = Accent) }
                 }
             }
             ItemsPage(
-                listOf("" to list), "הפלייליסט ריק — הוסיפו שירים עם הכפתור ליד כל שיר", play, onMore,
+                listOf("" to list), "הפלייליסט ריק — הוסיפו שירים דרך התפריט ⋮ ליד כל שיר", play, onMore,
                 extra = { it2 ->
-                    IconButton(onClick = { Store.removeFromPlaylist(o, it2.key) }) {
+                    IconButton(onClick = { Store.removeFromPlaylist(open, it2.key) }) {
                         Icon(Icons.Default.Close, null, tint = Dim)
                     }
                 }
@@ -378,7 +451,6 @@ fun PlaylistsPage(play: (List<Item>, Item) -> Unit, onMore: (Item) -> Unit) {
 @Composable
 fun MiniPlayer(item: Item, open: () -> Unit) {
     var frac by remember { mutableFloatStateOf(0f) }
-    var angle by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Pb.controller, item.key) {
         while (true) {
             val c = Pb.controller
@@ -389,32 +461,22 @@ fun MiniPlayer(item: Item, open: () -> Unit) {
             delay(500)
         }
     }
-    LaunchedEffect(Pb.isPlaying) {
-        if (Pb.isPlaying) {
-            var last = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                angle = (angle + (now - last) / 1_000_000_000f * 24f) % 360f
-                last = now
-            }
-        }
-    }
     Column(
         Modifier.padding(10.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(Color(0xF0201C45)).clickable(onClick = open)
+            .background(CardC).clickable(onClick = open)
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(item, Modifier.size(46.dp).graphicsLayer { rotationZ = angle }, corner = 40.dp)
+            Thumb(item, Modifier.size(46.dp), corner = 12.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                Text(item.title, color = TextC, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                 Text(item.artist.ifBlank { item.folder }, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { Pb.toggle() }) {
-                Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = TextC, modifier = Modifier.size(30.dp))
             }
             IconButton(onClick = { Pb.controller?.seekToNextMediaItem() }) {
-                Icon(Icons.Default.SkipNext, null, tint = Color.White)
+                Icon(Icons.Default.SkipNext, null, tint = TextC)
             }
         }
         LinearProgressIndicator(
@@ -426,6 +488,16 @@ fun MiniPlayer(item: Item, open: () -> Unit) {
 }
 
 @Composable
+private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(if (selected) Color.White else Color(0x33FFFFFF))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(text, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
     val ctx = LocalContext.current
     val c = Pb.controller
@@ -433,7 +505,6 @@ fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
     var dur by remember { mutableLongStateOf(0L) }
     var drag by remember { mutableStateOf<Float?>(null) }
     var showEq by remember { mutableStateOf(false) }
-    var angle by remember { mutableFloatStateOf(0f) }
     var dx by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(c, item.key) {
         while (true) {
@@ -441,52 +512,48 @@ fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
             delay(400)
         }
     }
-    LaunchedEffect(Pb.isPlaying) {
-        if (Pb.isPlaying) {
-            var last = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                angle = (angle + (now - last) / 1_000_000_000f * 24f) % 360f
-                last = now
-            }
-        }
-    }
-    val art by produceState<Bitmap?>(null, item.key) {
+    val art by produceState<Bitmap?>(null, item.key, Covers.version) {
         value = withContext(Dispatchers.IO) { Art.load(ctx, item, 900) }
     }
-    val domColor = remember(art) { dominant(art) }
-    val base by animateColorAsState(lerp(domColor, Color.Black, 0.45f), tween(900), label = "dom")
+    val target = remember(art) {
+        val a = art
+        if (a == null) Color(0xFF2A2750) else {
+            val d = dominant(a)
+            if (d.luminance() > 0.4f) lerp(d, Color.Black, 0.55f) else lerp(d, Color.Black, 0.15f)
+        }
+    }
+    val base by animateColorAsState(target, tween(900), label = "dom")
+    val white = Color.White
+    val faint = Color(0x88FFFFFF)
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = white, activeTrackColor = white, inactiveTrackColor = Color(0x44FFFFFF)
+    )
     val isFav = Store.favorites.contains(item.key)
 
     Box(
         Modifier.fillMaxSize().drawBehind {
-            drawRect(Brush.verticalGradient(listOf(base, Color(0xFF0B0A1A))))
+            drawRect(Brush.verticalGradient(listOf(base, lerp(base, Color.Black, 0.5f))))
         }
     ) {
-        val bg = art
-        if (Build.VERSION.SDK_INT >= 31 && bg != null) {
-            Image(
-                bg.asImageBitmap(), null,
-                Modifier.fillMaxSize().blur(60.dp).alpha(0.35f), contentScale = ContentScale.Crop
-            )
-        }
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-                Text("מנגן עכשיו", Modifier.weight(1f), textAlign = TextAlign.Center, color = Dim)
+                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, null, tint = white, modifier = Modifier.size(32.dp)) }
+                Text("מנגן עכשיו", Modifier.weight(1f), textAlign = TextAlign.Center, color = faint)
                 IconButton(onClick = { Store.toggleFav(item.key) }) {
-                    Icon(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFav) Pink else Color.White)
+                    Icon(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFav) Pink else white)
                 }
             }
             Spacer(Modifier.height(10.dp))
 
-            // spinning vinyl: tap = play/pause, double tap = like, swipe = next/previous
-            Box(
-                Modifier.fillMaxWidth(0.8f).aspectRatio(1f)
+            // square art: tap = play/pause, double tap = like, long press = change image, swipe = next/previous
+            Thumb(
+                item,
+                Modifier.fillMaxWidth().aspectRatio(1f)
+                    .shadow(20.dp, RoundedCornerShape(28.dp))
                     .pointerInput(item.key, c) {
                         detectHorizontalDragGestures(
                             onDragStart = { dx = 0f },
@@ -498,24 +565,19 @@ fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
                         ) { _, d -> dx += d }
                     }
                     .pointerInput(item.key) {
-                        detectTapGestures(onTap = { Pb.toggle() }, onDoubleTap = { Store.toggleFav(item.key) })
-                    }
-                    .graphicsLayer { rotationZ = angle }
-                    .shadow(24.dp, CircleShape)
-                    .border(8.dp, Color(0x22FFFFFF), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Thumb(item, Modifier.fillMaxSize(), px = 900, corner = 600.dp)
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(base)
-                        .border(3.dp, Color(0x55FFFFFF), CircleShape)
-                )
-            }
+                        detectTapGestures(
+                            onTap = { Pb.toggle() },
+                            onDoubleTap = { Store.toggleFav(item.key) },
+                            onLongPress = { Actions.cover(item) }
+                        )
+                    },
+                px = 900, corner = 28.dp
+            )
             Spacer(Modifier.height(18.dp))
-            Text(item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text(item.artist.ifBlank { item.folder }, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.title, color = white, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(item.artist.ifBlank { item.folder }, color = faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(10.dp))
-            Visualizer(Pb.isPlaying, Accent, Modifier.fillMaxWidth().height(48.dp))
+            Visualizer(Pb.isPlaying, white, Modifier.fillMaxWidth().height(44.dp))
             Spacer(Modifier.height(6.dp))
 
             Slider(
@@ -523,29 +585,29 @@ fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
                 onValueChange = { drag = it },
                 onValueChangeFinished = { drag?.let { c?.seekTo(it.toLong()) }; drag = null },
                 valueRange = 0f..maxOf(dur, 1L).toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White, activeTrackColor = Color.White,
-                    inactiveTrackColor = Color(0x44FFFFFF)
-                )
+                colors = sliderColors
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fmt((drag ?: pos.toFloat()).toLong()), color = Dim, fontSize = 12.sp)
-                Text(fmt(dur), color = Dim, fontSize = 12.sp)
+                Text(fmt((drag ?: pos.toFloat()).toLong()), color = faint, fontSize = 12.sp)
+                Text(fmt(dur), color = faint, fontSize = 12.sp)
             }
             Spacer(Modifier.height(8.dp))
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { c?.seekToPreviousMediaItem() }) { Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
-                IconButton(onClick = { c?.seekTo(((c.currentPosition) - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Default.Replay10, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-                FilledIconButton(onClick = { Pb.toggle() }, modifier = Modifier.size(72.dp)) {
+                IconButton(onClick = { c?.seekToPreviousMediaItem() }) { Icon(Icons.Default.SkipPrevious, null, tint = white, modifier = Modifier.size(34.dp)) }
+                IconButton(onClick = { c?.seekTo(((c.currentPosition) - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Default.Replay10, null, tint = white, modifier = Modifier.size(32.dp)) }
+                FilledIconButton(
+                    onClick = { Pb.toggle() }, modifier = Modifier.size(72.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
                     Icon(if (Pb.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, modifier = Modifier.size(40.dp))
                 }
-                IconButton(onClick = { c?.seekTo(((c.currentPosition) + 10_000).coerceAtMost(maxOf(0L, c.duration))) }) { Icon(Icons.Default.Forward10, null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-                IconButton(onClick = { c?.seekToNextMediaItem() }) { Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+                IconButton(onClick = { c?.seekTo(((c.currentPosition) + 10_000).coerceAtMost(maxOf(0L, c.duration))) }) { Icon(Icons.Default.Forward10, null, tint = white, modifier = Modifier.size(32.dp)) }
+                IconButton(onClick = { c?.seekToNextMediaItem() }) { Icon(Icons.Default.SkipNext, null, tint = white, modifier = Modifier.size(34.dp)) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { c?.shuffleModeEnabled = !Pb.shuffle }) {
-                    Icon(Icons.Default.Shuffle, null, tint = if (Pb.shuffle) Accent else Dim)
+                    Icon(Icons.Default.Shuffle, null, tint = if (Pb.shuffle) white else faint)
                 }
                 IconButton(onClick = {
                     c?.repeatMode = when (Pb.repeat) {
@@ -556,37 +618,35 @@ fun FullPlayer(item: Item, onClose: () -> Unit, onAdd: (Item) -> Unit) {
                 }) {
                     Icon(
                         if (Pb.repeat == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, null,
-                        tint = if (Pb.repeat != Player.REPEAT_MODE_OFF) Accent else Dim
+                        tint = if (Pb.repeat != Player.REPEAT_MODE_OFF) white else faint
                     )
                 }
-                IconButton(onClick = { onAdd(item) }) { Icon(Icons.Default.PlaylistAdd, null, tint = Color.White) }
+                IconButton(onClick = { onAdd(item) }) { Icon(Icons.Default.PlaylistAdd, null, tint = white) }
+                IconButton(onClick = { Actions.edit(item) }) { Icon(Icons.Default.Edit, null, tint = white) }
                 IconButton(onClick = { showEq = !showEq }) {
-                    Icon(Icons.Default.Equalizer, null, tint = if (showEq) Accent else Color.White)
+                    Icon(Icons.Default.Equalizer, null, tint = if (showEq) white else faint)
                 }
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Speed, null, tint = Dim)
+                Icon(Icons.Default.Speed, null, tint = faint)
                 SPEEDS.forEach { sp ->
-                    FilterChip(
-                        selected = kotlin.math.abs(Pb.speed - sp) < 0.01f,
-                        onClick = { c?.setPlaybackSpeed(sp) },
-                        label = { Text(fmtSpeed(sp)) }
-                    )
+                    Pill(fmtSpeed(sp), kotlin.math.abs(Pb.speed - sp) < 0.01f) { c?.setPlaybackSpeed(sp) }
                 }
             }
             if (showEq) {
                 Spacer(Modifier.height(12.dp))
                 if (!Eq.available || Eq.levels.isEmpty()) {
-                    Text("האקוולייזר אינו זמין במכשיר זה", color = Dim)
+                    Text("האקוולייזר אינו זמין במכשיר זה", color = faint)
                 } else {
                     Eq.levels.forEachIndexed { i, lv ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${Eq.freqs.getOrNull(i) ?: 0}Hz", color = Dim, fontSize = 12.sp, modifier = Modifier.width(64.dp))
+                            Text("${Eq.freqs.getOrNull(i) ?: 0}Hz", color = faint, fontSize = 12.sp, modifier = Modifier.width(64.dp))
                             Slider(
                                 value = lv.toFloat(),
                                 onValueChange = { Eq.set(i, it.toInt()) },
-                                valueRange = Eq.min.toFloat()..Eq.max.toFloat()
+                                valueRange = Eq.min.toFloat()..Eq.max.toFloat(),
+                                colors = sliderColors
                             )
                         }
                     }
