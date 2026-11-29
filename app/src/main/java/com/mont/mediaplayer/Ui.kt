@@ -15,20 +15,18 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -36,20 +34,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+
+/** Small bounded pool for artwork loading (keeps scrolling smooth). */
+object Bg {
+    val dispatcher = Executors.newFixedThreadPool(3).asCoroutineDispatcher()
+}
 
 @Composable
 fun MediaTheme(content: @Composable () -> Unit) {
     val t = Th.current
     val scheme = if (t.dark) darkColorScheme(
-        primary = t.accent, onPrimary = Color.Black, secondary = t.accent,
-        background = t.bg1, surface = lerp(t.bg2, Color.Black, 0.45f),
-        onBackground = t.text, onSurface = t.text
+        primary = t.accent, onPrimary = t.bg, secondary = t.accent,
+        background = t.bg, onBackground = t.text,
+        surface = t.surface, onSurface = t.text,
+        surfaceContainer = t.surface, surfaceContainerHigh = t.surface,
+        outline = t.line, outlineVariant = t.line
     ) else lightColorScheme(
         primary = t.accent, onPrimary = Color.White, secondary = t.accent,
-        background = t.bg1, surface = Color.White,
-        onBackground = t.text, onSurface = t.text
+        background = t.bg, onBackground = t.text,
+        surface = t.surface, onSurface = t.text,
+        surfaceContainer = t.surface, surfaceContainerHigh = t.surface,
+        outline = t.line, outlineVariant = t.line
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }
@@ -66,7 +74,7 @@ fun fmt(ms: Long): String {
 fun fmtSpeed(s: Float): String = (if (s % 1f == 0f) s.toInt().toString() else s.toString()) + "x"
 
 object Art {
-    private val cache = object : LruCache<String, Bitmap>(40 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
@@ -108,23 +116,41 @@ object Art {
 }
 
 @Composable
-fun Thumb(item: Item, modifier: Modifier, px: Int = 200, corner: Dp = 12.dp) {
+fun Thumb(item: Item, modifier: Modifier, px: Int = 160, corner: Dp = 10.dp) {
     val ctx = LocalContext.current
     val bmp by produceState<Bitmap?>(null, item.key, px, Covers.version) {
-        value = withContext(Dispatchers.IO) { Art.load(ctx, item, px) }
+        value = withContext(Bg.dispatcher) { Art.load(ctx, item, px) }
     }
-    Box(
-        modifier.clip(RoundedCornerShape(corner)).background(Glass),
-        contentAlignment = Alignment.Center
-    ) {
+    val shape = RoundedCornerShape(corner)
+    Box(modifier.clip(shape).background(SurfaceC), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) {
             Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
             Icon(
-                if (item.isVideo) Icons.Default.Movie else Icons.Default.MusicNote, null,
-                tint = Dim, modifier = Modifier.fillMaxSize(0.5f)
+                if (item.isVideo) Icons.Outlined.Movie else Icons.Outlined.MusicNote, null,
+                tint = Dim, modifier = Modifier.fillMaxSize(0.45f)
             )
+        }
+        Box(Modifier.matchParentSize().border(1.dp, Line, shape))
+    }
+}
+
+@Composable
+fun SectionHeader(text: String, count: Int? = null, hint: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 18.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (count != null) "$text  ·  $count" else text,
+            color = Dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp
+        )
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f).height(1.dp).background(Line))
+        if (hint != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(hint, color = Dim, fontSize = 11.sp)
         }
     }
 }
@@ -137,57 +163,59 @@ fun ItemRow(
     onMore: () -> Unit,
     extra: (@Composable () -> Unit)? = null
 ) {
-    val isFav = Store.favorites.contains(item.key)
+    val isFav = Store.favSet.contains(item.key)
     val playing = Pb.currentKey == item.key
     var menu by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Thumb(
-            item,
-            Modifier.size(52.dp).combinedClickable(onClick = onClick, onLongClick = { Actions.cover(item) })
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (playing) Accent else TextC, fontWeight = FontWeight.SemiBold
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Thumb(
+                item,
+                Modifier.size(50.dp).combinedClickable(onClick = onClick, onLongClick = { Actions.cover(item) })
             )
-            Text(
-                listOfNotNull(item.artist.ifBlank { null }, fmt(item.durationMs)).joinToString(" • "),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 12.sp
-            )
-        }
-        if (badge != null) Text(badge, color = Accent, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
-        IconButton(onClick = { Store.toggleFav(item.key) }) {
-            Icon(
-                if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null,
-                tint = if (isFav) Pink else Dim
-            )
-        }
-        Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null, tint = Dim) }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text("הוסף לפלייליסט") },
-                    leadingIcon = { Icon(Icons.Default.PlaylistAdd, null) },
-                    onClick = { menu = false; onMore() }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (playing) Accent else TextC, fontWeight = FontWeight.Medium, fontSize = 15.sp
                 )
-                DropdownMenuItem(
-                    text = { Text("ערוך שם / תיקייה") },
-                    leadingIcon = { Icon(Icons.Default.Edit, null) },
-                    onClick = { menu = false; Actions.edit(item) }
-                )
-                DropdownMenuItem(
-                    text = { Text("החלף תמונה") },
-                    leadingIcon = { Icon(Icons.Default.Image, null) },
-                    onClick = { menu = false; Actions.cover(item) }
+                Text(
+                    listOfNotNull(item.artist.ifBlank { null }, fmt(item.durationMs)).joinToString("  ·  "),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 12.sp
                 )
             }
+            if (badge != null) Text(badge, color = Accent, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            IconButton(onClick = { Store.toggleFav(item.key) }) {
+                Icon(
+                    if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null,
+                    tint = if (isFav) Pink else Dim, modifier = Modifier.size(22.dp)
+                )
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Dim, modifier = Modifier.size(22.dp)) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("הוסף לפלייליסט") },
+                        leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, null) },
+                        onClick = { menu = false; onMore() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("ערוך שם / תיקייה") },
+                        leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                        onClick = { menu = false; Actions.edit(item) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("החלף תמונה") },
+                        leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                        onClick = { menu = false; Actions.cover(item) }
+                    )
+                }
+            }
+            extra?.invoke()
         }
-        extra?.invoke()
+        Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Line.copy(alpha = Line.alpha * 0.6f)))
     }
 }
 
@@ -244,24 +272,28 @@ fun AddToPlaylistDialog(item: Item, onDismiss: () -> Unit) {
 fun ThemeDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("ערכות נושא") },
+        title = { Text("ערכת נושא") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Th.all.forEachIndexed { i, t ->
                     val selected = i == Th.index
+                    val shape = RoundedCornerShape(14.dp)
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .clickable { Store.saveTheme(i) }.padding(10.dp),
+                        Modifier.fillMaxWidth().clip(shape)
+                            .border(if (selected) 1.5.dp else 1.dp, if (selected) Accent else Line, shape)
+                            .clickable { Store.saveTheme(i) }.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(40.dp).clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(t.bg1, t.bg2, t.accent)))
-                                .border(2.dp, if (selected) t.accent else Color.Gray, CircleShape)
-                        )
+                            Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(t.bg)
+                                .border(1.dp, t.line, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(Modifier.size(14.dp).clip(RoundedCornerShape(50)).background(t.accent))
+                        }
                         Spacer(Modifier.width(14.dp))
-                        Text(t.name, Modifier.weight(1f), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                        if (selected) Icon(Icons.Default.Check, null, tint = t.accent)
+                        Text(t.name, Modifier.weight(1f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        if (selected) Icon(Icons.Outlined.Check, null, tint = Accent)
                     }
                 }
             }

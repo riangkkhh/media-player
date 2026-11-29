@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -154,6 +155,7 @@ object Store {
     private var ready = false
 
     val favorites = mutableStateListOf<String>()
+    val favSet: Set<String> by derivedStateOf { favorites.toSet() }
     val playlists = mutableStateMapOf<String, List<String>>()
     val recents = mutableStateListOf<String>()
     val counts = mutableStateMapOf<String, Int>()

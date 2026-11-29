@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -132,14 +133,14 @@ fun ReelsScreen(
             Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RoundBtn(Icons.Default.ArrowBack, onClose)
+            RoundBtn(Icons.Outlined.ArrowBack, onClose)
             Spacer(Modifier.weight(1f))
             Text(
                 "${pager.currentPage + 1}/${list.size}", color = Color.White, fontSize = 12.sp,
                 modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x66000000)).padding(horizontal = 10.dp, vertical = 5.dp)
             )
             Spacer(Modifier.width(8.dp))
-            RoundBtn(Icons.Default.Fullscreen) { onClassic(pager.currentPage) }
+            RoundBtn(Icons.Outlined.Fullscreen) { onClassic(pager.currentPage) }
         }
     }
 }
@@ -218,7 +219,7 @@ private fun ReelPage(
         ) {
             Text(item.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
-            Text("📁 ${item.folder}  •  ${fmt(item.durationMs)}", color = Color(0xCCFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${item.folder}  •  ${fmt(item.durationMs)}", color = Color(0xCCFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         // right actions
@@ -227,10 +228,10 @@ private fun ReelPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ReelAction(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "אהבתי", if (isFav) Color(0xFFFF4081) else Color.White) { Store.toggleFav(item.key) }
-            ReelAction(Icons.Default.PlaylistAdd, "פלייליסט", onClick = onAdd)
-            ReelAction(Icons.Default.Speed, fmtSpeed(speed), onClick = onSpeed)
-            ReelAction(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "קול", onClick = onMute)
+            ReelAction(if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, "אהבתי", if (isFav) Color(0xFFFF4081) else Color.White) { Store.toggleFav(item.key) }
+            ReelAction(Icons.Outlined.PlaylistAdd, "פלייליסט", onClick = onAdd)
+            ReelAction(Icons.Outlined.Speed, fmtSpeed(speed), onClick = onSpeed)
+            ReelAction(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, "קול", onClick = onMute)
         }
 
         // seek bar
@@ -252,12 +253,12 @@ private fun ReelPage(
         AnimatedVisibility(
             visible = paused && current, modifier = Modifier.align(Alignment.Center),
             enter = scaleIn(initialScale = 0.5f) + fadeIn(), exit = fadeOut()
-        ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xDDFFFFFF), modifier = Modifier.size(96.dp)) }
+        ) { Icon(Icons.Outlined.PlayArrow, null, tint = Color(0xDDFFFFFF), modifier = Modifier.size(96.dp)) }
 
         AnimatedVisibility(
             visible = heart, modifier = Modifier.align(Alignment.Center),
             enter = scaleIn(initialScale = 0.3f) + fadeIn(), exit = fadeOut()
-        ) { Icon(Icons.Default.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(120.dp)) }
+        ) { Icon(Icons.Filled.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(120.dp)) }
     }
 }
 

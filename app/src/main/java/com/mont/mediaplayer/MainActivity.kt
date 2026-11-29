@@ -13,7 +13,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -65,20 +68,20 @@ fun Root() {
     if (granted) {
         Main()
     } else {
-        AnimatedBackground {
+        AppBackground {
             Column(
                 Modifier.fillMaxSize().padding(32.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("🎵", fontSize = 64.sp)
+                Icon(Icons.Outlined.LibraryMusic, null, tint = Accent, modifier = Modifier.size(56.dp))
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "כדי להציג את השירים והסרטונים שלך, צריך הרשאה לגשת לאחסון המכשיר.",
                     color = TextC, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(24.dp))
-                Button(onClick = { launcher.launch(mediaPerms()) }) { Text("אפשר גישה לאחסון") }
+                OutlinedButton(onClick = { launcher.launch(mediaPerms()) }) { Text("אפשר גישה לאחסון") }
             }
         }
     }
