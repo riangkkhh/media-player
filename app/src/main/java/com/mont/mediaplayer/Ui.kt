@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 
 /** Small bounded pool for artwork loading (keeps scrolling smooth). */
@@ -47,16 +50,16 @@ object Bg {
 fun MediaTheme(content: @Composable () -> Unit) {
     val t = Th.current
     val scheme = if (t.dark) darkColorScheme(
-        primary = t.accent, onPrimary = t.bg, secondary = t.accent,
+        primary = t.accent, onPrimary = OnAccent, secondary = t.accent,
         background = t.bg, onBackground = t.text,
         surface = t.surface, onSurface = t.text,
-        surfaceContainer = t.surface, surfaceContainerHigh = t.surface,
+        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface2,
         outline = t.line, outlineVariant = t.line
     ) else lightColorScheme(
-        primary = t.accent, onPrimary = Color.White, secondary = t.accent,
+        primary = t.accent, onPrimary = OnAccent, secondary = t.accent,
         background = t.bg, onBackground = t.text,
         surface = t.surface, onSurface = t.text,
-        surfaceContainer = t.surface, surfaceContainerHigh = t.surface,
+        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface2,
         outline = t.line, outlineVariant = t.line
     )
     MaterialTheme(colorScheme = scheme, content = content)
@@ -116,13 +119,12 @@ object Art {
 }
 
 @Composable
-fun Thumb(item: Item, modifier: Modifier, px: Int = 160, corner: Dp = 10.dp) {
+fun Thumb(item: Item, modifier: Modifier, px: Int = 160, corner: Dp = 12.dp) {
     val ctx = LocalContext.current
     val bmp by produceState<Bitmap?>(null, item.key, px, Covers.version) {
         value = withContext(Bg.dispatcher) { Art.load(ctx, item, px) }
     }
-    val shape = RoundedCornerShape(corner)
-    Box(modifier.clip(shape).background(SurfaceC), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(corner)).background(Surface2C), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) {
             Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -132,26 +134,62 @@ fun Thumb(item: Item, modifier: Modifier, px: Int = 160, corner: Dp = 10.dp) {
                 tint = Dim, modifier = Modifier.fillMaxSize(0.45f)
             )
         }
-        Box(Modifier.matchParentSize().border(1.dp, Line, shape))
     }
 }
 
 @Composable
-fun SectionHeader(text: String, count: Int? = null, hint: String? = null) {
+fun SectionTitle(text: String, count: Int? = null) {
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 18.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            if (count != null) "$text  ·  $count" else text,
-            color = Dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp
-        )
-        Spacer(Modifier.width(12.dp))
-        Box(Modifier.weight(1f).height(1.dp).background(Line))
-        if (hint != null) {
-            Spacer(Modifier.width(12.dp))
-            Text(hint, color = Dim, fontSize = 11.sp)
+        Text(text, color = TextC, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        if (count != null) {
+            Spacer(Modifier.width(8.dp))
+            Text("$count", color = Dim, fontSize = 13.sp)
         }
+    }
+}
+
+@Composable
+fun PillButton(text: String, icon: ImageVector, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val bg = if (filled) Accent else Surface2C
+    val fg = if (filled) OnAccent else TextC
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun GroupCard(
+    icon: ImageVector,
+    title: String,
+    sub: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp))
+            .background(Surface2C).then(modifier).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, null, tint = Accent, modifier = Modifier.size(24.dp)) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextC, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = Dim, fontSize = 12.sp)
+        }
+        trailing()
     }
 }
 
@@ -166,56 +204,68 @@ fun ItemRow(
     val isFav = Store.favSet.contains(item.key)
     val playing = Pb.currentKey == item.key
     var menu by remember { mutableStateOf(false) }
-    Column {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Thumb(
-                item,
-                Modifier.size(50.dp).combinedClickable(onClick = onClick, onLongClick = { Actions.cover(item) })
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (playing) Accent.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Thumb(
+            item,
+            Modifier.size(50.dp).combinedClickable(onClick = onClick, onLongClick = { Actions.cover(item) }),
+            corner = 12.dp
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (playing) Accent else TextC, fontWeight = FontWeight.Medium, fontSize = 15.sp
             )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (playing) Accent else TextC, fontWeight = FontWeight.Medium, fontSize = 15.sp
-                )
-                Text(
-                    listOfNotNull(item.artist.ifBlank { null }, fmt(item.durationMs)).joinToString("  ·  "),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 12.sp
-                )
-            }
-            if (badge != null) Text(badge, color = Accent, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
-            IconButton(onClick = { Store.toggleFav(item.key) }) {
-                Icon(
-                    if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null,
-                    tint = if (isFav) Pink else Dim, modifier = Modifier.size(22.dp)
-                )
-            }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Dim, modifier = Modifier.size(22.dp)) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            Text(
+                listOfNotNull(item.artist.ifBlank { null }, fmt(item.durationMs)).joinToString("  ·  "),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 12.sp
+            )
+        }
+        if (badge != null) Text(badge, color = Accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+        if (isFav) Icon(Icons.Filled.Favorite, null, tint = Pink, modifier = Modifier.size(16.dp))
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Dim, modifier = Modifier.size(22.dp)) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (!item.isVideo) {
                     DropdownMenuItem(
-                        text = { Text("הוסף לפלייליסט") },
-                        leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, null) },
-                        onClick = { menu = false; onMore() }
+                        text = { Text("נגן הבא") },
+                        leadingIcon = { Icon(Icons.Outlined.SkipNext, null) },
+                        onClick = { menu = false; Pb.playNext(item) }
                     )
                     DropdownMenuItem(
-                        text = { Text("ערוך שם / תיקייה") },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, null) },
-                        onClick = { menu = false; Actions.edit(item) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("החלף תמונה") },
-                        leadingIcon = { Icon(Icons.Outlined.Image, null) },
-                        onClick = { menu = false; Actions.cover(item) }
+                        text = { Text("הוסף לתור") },
+                        leadingIcon = { Icon(Icons.Outlined.QueueMusic, null) },
+                        onClick = { menu = false; Pb.addToQueue(item) }
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text("הוסף לפלייליסט") },
+                    leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, null) },
+                    onClick = { menu = false; onMore() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (isFav) "הסר ממועדפים" else "הוסף למועדפים") },
+                    leadingIcon = { Icon(if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null) },
+                    onClick = { menu = false; Store.toggleFav(item.key) }
+                )
+                DropdownMenuItem(
+                    text = { Text("ערוך שם / תיקייה") },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                    onClick = { menu = false; Actions.edit(item) }
+                )
+                DropdownMenuItem(
+                    text = { Text("החלף תמונה") },
+                    leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                    onClick = { menu = false; Actions.cover(item) }
+                )
             }
-            extra?.invoke()
         }
-        Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Line.copy(alpha = Line.alpha * 0.6f)))
+        extra?.invoke()
     }
 }
 
@@ -277,7 +327,7 @@ fun ThemeDialog(onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Th.all.forEachIndexed { i, t ->
                     val selected = i == Th.index
-                    val shape = RoundedCornerShape(14.dp)
+                    val shape = RoundedCornerShape(16.dp)
                     Row(
                         Modifier.fillMaxWidth().clip(shape)
                             .border(if (selected) 1.5.dp else 1.dp, if (selected) Accent else Line, shape)
@@ -285,11 +335,11 @@ fun ThemeDialog(onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(t.bg)
-                                .border(1.dp, t.line, RoundedCornerShape(10.dp)),
+                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(t.bg)
+                                .border(1.dp, t.line, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(Modifier.size(14.dp).clip(RoundedCornerShape(50)).background(t.accent))
+                            Box(Modifier.size(16.dp).clip(RoundedCornerShape(50)).background(t.accent))
                         }
                         Spacer(Modifier.width(14.dp))
                         Text(t.name, Modifier.weight(1f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
@@ -299,6 +349,34 @@ fun ThemeDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("סגור") } }
+    )
+}
+
+@Composable
+fun SleepDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("טיימר שינה") },
+        text = {
+            Column {
+                if (Pb.sleepEnd > 0L) {
+                    Text(
+                        "המוזיקה תיעצר בשעה " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(Pb.sleepEnd)),
+                        color = Accent, modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                listOf(15, 30, 45, 60, 90).forEach { m ->
+                    TextButton(
+                        onClick = { Pb.setSleep(m); onDismiss() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("$m דקות") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("סגור") } },
+        dismissButton = {
+            if (Pb.sleepEnd > 0L) TextButton(onClick = { Pb.setSleep(0); onDismiss() }) { Text("בטל טיימר") }
+        }
     )
 }
 

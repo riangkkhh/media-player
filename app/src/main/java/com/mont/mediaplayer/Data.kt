@@ -11,6 +11,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +21,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import org.json.JSONArray
@@ -36,7 +42,8 @@ data class Item(
     val folderPath: String,
     val durationMs: Long,
     val isVideo: Boolean,
-    val albumId: Long
+    val albumId: Long,
+    val album: String = ""
 ) {
     fun toMediaItem(): MediaItem {
         val art = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
@@ -90,7 +97,8 @@ object Library {
         val aUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val aProj = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.ALBUM_ID
+            MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.ALBUM
         )
         try {
             cr.query(aUri, aProj, "${MediaStore.Audio.Media.DURATION}>=15000", null,
@@ -101,6 +109,7 @@ object Library {
                 val iData = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
                 val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val iAlbum = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val iAlbumName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
                 while (c.moveToNext()) {
                     val id = c.getLong(iId)
                     val path = c.getString(iData) ?: ""
@@ -112,7 +121,8 @@ object Library {
                             c.getString(iTitle) ?: File(path).nameWithoutExtension,
                             if (artist.contains("unknown", true)) "" else artist,
                             parent?.name ?: "?", parent?.path ?: "?",
-                            c.getLong(iDur), false, c.getLong(iAlbum)
+                            c.getLong(iDur), false, c.getLong(iAlbum),
+                            album = (c.getString(iAlbumName) ?: "").let { if (it.contains("unknown", true)) "" else it }
                         )
                     )
                 }
@@ -324,6 +334,21 @@ object Pb {
     var speed by mutableFloatStateOf(1f)
     var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF)
     var shuffle by mutableStateOf(false)
+    var queueVersion by mutableIntStateOf(0)
+    var sleepEnd by mutableLongStateOf(0L)
+    private var sleepJob: Job? = null
+    private val mainScope = MainScope()
+
+    fun setSleep(minutes: Int) {
+        sleepJob?.cancel()
+        if (minutes <= 0) { sleepEnd = 0L; return }
+        sleepEnd = System.currentTimeMillis() + minutes * 60_000L
+        sleepJob = mainScope.launch {
+            delay(minutes * 60_000L)
+            controller?.pause()
+            sleepEnd = 0L
+        }
+    }
 
     fun connect(ctx: Context) {
         if (controller != null) return
@@ -346,6 +371,7 @@ object Pb {
                     }
                     override fun onRepeatModeChanged(repeatMode: Int) { repeat = repeatMode }
                     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { shuffle = shuffleModeEnabled }
+                    override fun onTimelineChanged(timeline: Timeline, reason: Int) { queueVersion++ }
                 })
                 currentKey = c.currentMediaItem?.mediaId?.takeIf { it.isNotEmpty() }
                 isPlaying = c.isPlaying
@@ -376,5 +402,16 @@ object Pb {
     fun toggle() {
         val c = controller ?: return
         if (c.isPlaying) c.pause() else c.play()
+    }
+
+    fun playNext(item: Item) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) play(listOf(item), 0)
+        else c.addMediaItem(c.currentMediaItemIndex + 1, item.toMediaItem())
+    }
+
+    fun addToQueue(item: Item) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) play(listOf(item), 0) else c.addMediaItem(item.toMediaItem())
     }
 }
